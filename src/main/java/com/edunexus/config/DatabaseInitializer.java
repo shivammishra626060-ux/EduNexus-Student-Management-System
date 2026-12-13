@@ -18,13 +18,33 @@ public final class DatabaseInitializer {
                 + "username VARCHAR(50) NOT NULL UNIQUE, password_hash VARCHAR(255) NOT NULL, "
                 + "full_name VARCHAR(100) NOT NULL, role VARCHAR(10) NOT NULL DEFAULT 'ADMIN', "
                 + "created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TABLE IF NOT EXISTS user_accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                + "username VARCHAR(50) NOT NULL UNIQUE, password_hash VARCHAR(255) NOT NULL, "
+                + "role TEXT NOT NULL CHECK (role IN ('ADMIN', 'TEACHER', 'STUDENT')), "
+                + "admin_id INTEGER UNIQUE, teacher_id INTEGER UNIQUE, student_id INTEGER UNIQUE, "
+                + "active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)), "
+                + "must_change_password INTEGER NOT NULL DEFAULT 1 CHECK (must_change_password IN (0, 1)), "
+                + "created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+                + "CHECK ((role = 'ADMIN' AND admin_id IS NOT NULL AND teacher_id IS NULL AND student_id IS NULL) "
+                + "OR (role = 'TEACHER' AND admin_id IS NULL AND teacher_id IS NOT NULL AND student_id IS NULL) "
+                + "OR (role = 'STUDENT' AND admin_id IS NULL AND teacher_id IS NULL AND student_id IS NOT NULL)), "
+                + "FOREIGN KEY (admin_id) REFERENCES admins(id) ON DELETE CASCADE, "
+                + "FOREIGN KEY (teacher_id) REFERENCES teachers(id) ON DELETE CASCADE, "
+                + "FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE)",
         "CREATE TABLE IF NOT EXISTS teachers (id INTEGER PRIMARY KEY AUTOINCREMENT, "
                 + "full_name VARCHAR(100) NOT NULL, email VARCHAR(100) NOT NULL UNIQUE, phone VARCHAR(15) NOT NULL, "
                 + "department VARCHAR(80) NOT NULL, qualification VARCHAR(80))",
         "CREATE TABLE IF NOT EXISTS courses (id INTEGER PRIMARY KEY AUTOINCREMENT, "
-                + "code VARCHAR(20) NOT NULL UNIQUE, name VARCHAR(100) NOT NULL, duration_years INTEGER NOT NULL, "
+                + "code VARCHAR(20) NOT NULL UNIQUE, name VARCHAR(100) NOT NULL, "
+                + "duration_years INTEGER NOT NULL CHECK (duration_years > 0), "
                 + "total_fee DECIMAL(10,2) NOT NULL CHECK (total_fee >= 0), teacher_id INTEGER, "
                 + "FOREIGN KEY (teacher_id) REFERENCES teachers(id) ON DELETE SET NULL)",
+        "CREATE TRIGGER IF NOT EXISTS validate_course_duration_insert BEFORE INSERT ON courses "
+                + "WHEN NEW.duration_years <= 0 "
+                + "BEGIN SELECT RAISE(ABORT, 'Course duration must be greater than zero'); END",
+        "CREATE TRIGGER IF NOT EXISTS validate_course_duration_update BEFORE UPDATE OF duration_years ON courses "
+                + "WHEN NEW.duration_years <= 0 "
+                + "BEGIN SELECT RAISE(ABORT, 'Course duration must be greater than zero'); END",
         "CREATE TABLE IF NOT EXISTS students (id INTEGER PRIMARY KEY AUTOINCREMENT, "
                 + "student_code VARCHAR(20) NOT NULL UNIQUE, full_name VARCHAR(100) NOT NULL, "
                 + "enrollment_no VARCHAR(30) NOT NULL UNIQUE, email VARCHAR(100) NOT NULL, phone VARCHAR(15) NOT NULL, "
@@ -86,6 +106,7 @@ public final class DatabaseInitializer {
             DatabaseMigrator.importH2IfNeeded(connection);
             normalizeLegacyDates(connection);
             createDefaultAdmin(connection);
+            synchronizeAdminAccounts(connection);
             seedDemoData(connection);
         } catch (SQLException e) {
             throw new AppException("Could not initialize the EduNexus database: " + e.getMessage(), e);
@@ -174,6 +195,15 @@ public final class DatabaseInitializer {
                 statement.setString(4, "ADMIN");
                 statement.executeUpdate();
             }
+        }
+    }
+
+    private static void synchronizeAdminAccounts(Connection connection) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "INSERT OR IGNORE INTO user_accounts(username, password_hash, role, admin_id, must_change_password) "
+                        + "SELECT username, password_hash, 'ADMIN', id, 0 FROM admins "
+                        + "WHERE UPPER(role) = 'ADMIN'")) {
+            statement.executeUpdate();
         }
     }
 

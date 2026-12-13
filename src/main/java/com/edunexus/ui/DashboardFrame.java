@@ -3,13 +3,15 @@ package com.edunexus.ui;
 import com.edunexus.config.DBConnection;
 import com.edunexus.config.DatabaseBackupService;
 import com.edunexus.config.DatabaseInitializer;
+import com.edunexus.security.RolePermissions;
+import com.edunexus.security.RolePermissions.Action;
+import com.edunexus.security.RolePermissions.Module;
 import com.edunexus.model.Admin;
 import com.edunexus.util.AppException;
-import com.formdev.flatlaf.FlatDarkLaf;
-import com.formdev.flatlaf.FlatLightLaf;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Color;
+import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
@@ -22,10 +24,14 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.LinkedHashMap;
+import java.util.IdentityHashMap;
 import java.util.Map;
 import javax.swing.BorderFactory;
+import javax.swing.Box;
+import javax.swing.BoxLayout;
 import javax.swing.JFileChooser;
 import javax.swing.JButton;
+import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
@@ -33,8 +39,9 @@ import javax.swing.JProgressBar;
 import javax.swing.JScrollPane;
 import javax.swing.JTable;
 import javax.swing.JTextField;
-import javax.swing.SwingUtilities;
 import javax.swing.SwingConstants;
+import javax.swing.Timer;
+import javax.swing.UIManager;
 import javax.swing.table.DefaultTableModel;
 import javax.swing.filechooser.FileNameExtensionFilter;
 
@@ -46,14 +53,26 @@ public final class DashboardFrame extends javax.swing.JFrame {
     private final Admin admin;
     private final CardLayout cardLayout = new CardLayout();
     private final JPanel content = new JPanel(cardLayout);
+    private final JPanel sidebar = new JPanel(new BorderLayout());
     private final Map<String, EntityPanel> entities = new LinkedHashMap<>();
+    private final Map<String, JButton> navigationButtons = new LinkedHashMap<>();
     private final DashboardPanel dashboard = new DashboardPanel();
+    private final UserAccountsPanel userAccounts;
     private JLabel accountName;
+    private JLabel brandName;
+    private JLabel sectionTitle;
+    private JButton profileButton;
+    private JButton signOutButton;
+    private boolean sidebarCollapsed;
     private boolean darkMode;
 
     public DashboardFrame(Admin admin) {
         super("EduNexus | Campus Management");
+        if (admin == null || !admin.isAdmin()) {
+            throw new SecurityException("The administrator dashboard requires an ADMIN account.");
+        }
         this.admin = admin;
+        this.userAccounts = new UserAccountsPanel(this::refreshDashboard);
         setDefaultCloseOperation(javax.swing.JFrame.EXIT_ON_CLOSE);
         setMinimumSize(new Dimension(1180, 760));
         setSize(1360, 860);
@@ -63,6 +82,7 @@ public final class DashboardFrame extends javax.swing.JFrame {
         add(buildNavigation(), BorderLayout.WEST);
         add(buildWorkspace(), BorderLayout.CENTER);
         content.add(dashboard, "dashboard");
+        content.add(userAccounts, "users");
         addEntity("students", studentsPage());
         addEntity("courses", coursesPage());
         addEntity("teachers", teachersPage());
@@ -71,23 +91,23 @@ public final class DashboardFrame extends javax.swing.JFrame {
         addEntity("results", resultsPage());
         addEntity("fees", feesPage());
         addEntity("payments", paymentsPage());
+        showPage("dashboard");
         dashboard.refresh();
     }
 
     private JPanel buildNavigation() {
-        JPanel sidebar = new JPanel(new BorderLayout());
         sidebar.setBackground(NAVY);
         sidebar.setPreferredSize(new Dimension(226, 0));
         JPanel brand = new JPanel(new BorderLayout(0, 3));
         brand.setBackground(NAVY);
         brand.setBorder(BorderFactory.createEmptyBorder(24, 20, 25, 16));
-        JLabel name = new JLabel("EduNexus");
-        name.setForeground(Color.WHITE);
-        name.setFont(name.getFont().deriveFont(Font.BOLD, 24f));
+        brandName = new JLabel("EduNexus");
+        brandName.setForeground(Color.WHITE);
+        brandName.setFont(brandName.getFont().deriveFont(Font.BOLD, 24f));
         JLabel label = new JLabel("CAMPUS MANAGEMENT");
         label.setForeground(new Color(0xA8, 0xB3, 0xC8));
         label.setFont(label.getFont().deriveFont(Font.BOLD, 9f));
-        brand.add(name, BorderLayout.NORTH);
+        brand.add(brandName, BorderLayout.NORTH);
         brand.add(label, BorderLayout.CENTER);
         sidebar.add(brand, BorderLayout.NORTH);
 
@@ -103,6 +123,7 @@ public final class DashboardFrame extends javax.swing.JFrame {
         addNavButton(links, "Results", "results");
         addNavButton(links, "Fees", "fees");
         addNavButton(links, "Payments", "payments");
+        addNavButton(links, "User access", "users");
         sidebar.add(links, BorderLayout.CENTER);
 
         JPanel account = new JPanel(new BorderLayout(0, 8));
@@ -121,8 +142,10 @@ public final class DashboardFrame extends javax.swing.JFrame {
             System.exit(0);
         });
         account.add(accountName, BorderLayout.NORTH);
-        account.add(profile, BorderLayout.CENTER);
-        account.add(logout, BorderLayout.SOUTH);
+        profileButton = profile;
+        signOutButton = logout;
+        account.add(profileButton, BorderLayout.CENTER);
+        account.add(signOutButton, BorderLayout.SOUTH);
         sidebar.add(account, BorderLayout.SOUTH);
         return sidebar;
     }
@@ -133,8 +156,15 @@ public final class DashboardFrame extends javax.swing.JFrame {
         topBar.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(0, 0, 1, 0, new Color(0xE2, 0xE8, 0xF0)),
                 BorderFactory.createEmptyBorder(14, 26, 14, 24)));
-        JLabel section = new JLabel("Student information system");
-        section.setForeground(MUTED);
+        sectionTitle = new JLabel("Student information system");
+        sectionTitle.setForeground(MUTED);
+        JButton collapse = new JButton("Collapse");
+        collapse.setToolTipText("Collapse or expand the navigation sidebar");
+        collapse.addActionListener(event -> toggleSidebar(collapse));
+        JPanel titleArea = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
+        titleArea.setOpaque(false);
+        titleArea.add(collapse);
+        titleArea.add(sectionTitle);
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         right.setOpaque(false);
         JLabel date = new JLabel(java.time.LocalDate.now().toString());
@@ -162,7 +192,7 @@ public final class DashboardFrame extends javax.swing.JFrame {
         right.add(reset);
         right.add(theme);
         right.add(refresh);
-        topBar.add(section, BorderLayout.WEST);
+        topBar.add(titleArea, BorderLayout.WEST);
         topBar.add(right, BorderLayout.EAST);
         workspace.add(topBar, BorderLayout.NORTH);
         workspace.add(content, BorderLayout.CENTER);
@@ -270,18 +300,21 @@ public final class DashboardFrame extends javax.swing.JFrame {
 
     private void toggleTheme(JButton button) {
         darkMode = !darkMode;
-        if (darkMode) {
-            FlatDarkLaf.setup();
-            button.setText("Light mode");
-        } else {
-            FlatLightLaf.setup();
-            button.setText("Dark mode");
-        }
-        for (Window window : Window.getWindows()) SwingUtilities.updateComponentTreeUI(window);
+        UiTheme.setup(darkMode);
+        button.setText(darkMode ? "Light mode" : "Dark mode");
+        for (Window window : Window.getWindows()) UiTheme.refresh(window);
+        refreshAll();
     }
 
     private void addNavButton(JPanel parent, String label, String key) {
+        if ("users".equals(key) && !RolePermissions.allows(
+                com.edunexus.model.Role.ADMIN, Module.USERS, Action.READ)) {
+            throw new SecurityException("The user-access section must remain administrator-only.");
+        }
         JButton button = new JButton(label);
+        button.setIcon(new ModuleIcon(key, new Color(0xB8, 0xC4, 0xDA)));
+        button.setIconTextGap(12);
+        button.putClientProperty("navLabel", label);
         button.setHorizontalAlignment(SwingConstants.LEFT);
         button.setForeground(Color.WHITE);
         button.setBackground(NAVY);
@@ -289,8 +322,49 @@ public final class DashboardFrame extends javax.swing.JFrame {
         button.setFocusPainted(false);
         button.setOpaque(true);
         button.setBorder(BorderFactory.createEmptyBorder(11, 14, 11, 8));
-        button.addActionListener(event -> cardLayout.show(content, key));
+        button.setToolTipText(label);
+        button.addActionListener(event -> showPage(key));
+        navigationButtons.put(key, button);
         parent.add(button);
+    }
+
+    private void showPage(String key) {
+        cardLayout.show(content, key);
+        for (Map.Entry<String, JButton> entry : navigationButtons.entrySet()) {
+            boolean selected = entry.getKey().equals(key);
+            JButton button = entry.getValue();
+            button.setBackground(selected ? new Color(0x27, 0x36, 0x58) : NAVY);
+            button.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createMatteBorder(0, 3, 0, 0,
+                            selected ? new Color(0x62, 0x8B, 0xFF) : NAVY),
+                    BorderFactory.createEmptyBorder(10, 11, 10, 8)));
+            button.setIcon(new ModuleIcon(entry.getKey(),
+                    selected ? new Color(0x91, 0xB1, 0xFF) : new Color(0xB8, 0xC4, 0xDA)));
+        }
+        if (sectionTitle != null) {
+            sectionTitle.setText(navigationButtons.containsKey(key)
+                    ? (String) navigationButtons.get(key).getClientProperty("navLabel")
+                    : "Student information system");
+        }
+    }
+
+    private void toggleSidebar(JButton button) {
+        sidebarCollapsed = !sidebarCollapsed;
+        sidebar.setPreferredSize(new Dimension(sidebarCollapsed ? 76 : 226, 0));
+        brandName.setText(sidebarCollapsed ? "E" : "EduNexus");
+        accountName.setVisible(!sidebarCollapsed);
+        profileButton.setText(sidebarCollapsed ? "Profile" : "Admin profile");
+        signOutButton.setText(sidebarCollapsed ? "Exit" : "Sign out");
+        button.setText(sidebarCollapsed ? "Expand" : "Collapse");
+        for (Map.Entry<String, JButton> entry : navigationButtons.entrySet()) {
+            JButton nav = entry.getValue();
+            String label = (String) nav.getClientProperty("navLabel");
+            nav.setText(sidebarCollapsed ? "" : label);
+            nav.setHorizontalAlignment(sidebarCollapsed ? SwingConstants.CENTER : SwingConstants.LEFT);
+            nav.setToolTipText(sidebarCollapsed ? label : null);
+        }
+        sidebar.revalidate();
+        sidebar.repaint();
     }
 
     private void addEntity(String key, EntityPanel.Page page) {
@@ -452,13 +526,22 @@ public final class DashboardFrame extends javax.swing.JFrame {
         private final JLabel outstanding = new JLabel("0");
         private final JProgressBar attendanceChart = new JProgressBar(0, 100);
         private final JProgressBar feeCollectionChart = new JProgressBar(0, 100);
+        private final JComboBox<java.time.YearMonth> monthSelector = new JComboBox<>();
+        private Timer attendanceAnimation;
+        private Timer feesAnimation;
+        private final Map<JLabel, Timer> metricAnimations = new IdentityHashMap<>();
+        private final Map<JLabel, Double> metricValues = new IdentityHashMap<>();
         private final DefaultTableModel activityModel = new DefaultTableModel(
                 new Object[] {"Activity", "When"}, 0) {
             @Override public boolean isCellEditable(int row, int column) { return false; }
         };
+        private final DefaultTableModel examModel = new DefaultTableModel(
+                new Object[] {"Examination", "Course", "Date"}, 0) {
+            @Override public boolean isCellEditable(int row, int column) { return false; }
+        };
 
         private DashboardPanel() {
-            super(new BorderLayout(0, 22));
+            super(new BorderLayout());
             setBorder(BorderFactory.createEmptyBorder(28, 30, 30, 30));
             JLabel title = new JLabel("Overview");
             title.setFont(title.getFont().deriveFont(Font.BOLD, 26f));
@@ -469,51 +552,122 @@ public final class DashboardFrame extends javax.swing.JFrame {
             intro.add(title, BorderLayout.NORTH);
             intro.add(subtitle, BorderLayout.CENTER);
 
-            JPanel metricGrid = new JPanel(new GridLayout(2, 4, 14, 14));
+            JPanel body = new JPanel();
+            body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
+            body.setOpaque(false);
+            body.add(intro);
+            body.add(Box.createVerticalStrut(18));
+
+            JPanel metricGrid = new JPanel(new GridLayout(0, 4, 14, 14));
             metricGrid.setOpaque(false);
-            metricGrid.add(metric("Students", students, "Currently enrolled"));
-            metricGrid.add(metric("Active students", activeStudents, "Enrolled and active"));
+            metricGrid.add(metric("Students", students, "Total enrolled"));
             metricGrid.add(metric("Teachers", teachers, "Faculty members"));
             metricGrid.add(metric("Courses", courses, "Programmes"));
+            metricGrid.add(metric("Revenue collected", feesCollected, "Recorded payments"));
             metricGrid.add(metric("Attendance", attendanceRate, "Current month"));
-            metricGrid.add(metric("Fees collected", feesCollected, "Recorded payments"));
+            metricGrid.add(metric("Active students", activeStudents, "Currently enrolled"));
             metricGrid.add(metric("Pending fees", outstanding, "Outstanding balance"));
+            body.add(metricGrid);
+            body.add(Box.createVerticalStrut(18));
 
             JPanel charts = new JPanel(new GridLayout(1, 2, 20, 0));
             charts.setOpaque(false);
+            for (int offset = 5; offset >= 0; offset--) {
+                monthSelector.addItem(java.time.YearMonth.now().minusMonths(offset));
+            }
+            monthSelector.setToolTipText("Choose the reporting month");
+            monthSelector.addActionListener(event -> refresh());
             configureChart(attendanceChart);
             configureChart(feeCollectionChart);
-            charts.add(chart("Monthly attendance", attendanceChart));
-            charts.add(chart("Fee collection rate", feeCollectionChart));
-
-            JPanel upper = new JPanel(new BorderLayout(0, 18));
-            upper.setOpaque(false);
-            upper.add(intro, BorderLayout.NORTH);
-            upper.add(metricGrid, BorderLayout.CENTER);
-            upper.add(charts, BorderLayout.SOUTH);
+            charts.add(chart("Monthly attendance", attendanceChart, true));
+            charts.add(chart("Monthly fee collection", feeCollectionChart, false));
+            body.add(charts);
+            body.add(Box.createVerticalStrut(18));
 
             JTable activity = new JTable(activityModel);
-            activity.setRowHeight(32);
-            activity.setFillsViewportHeight(true);
-            activity.getTableHeader().setReorderingAllowed(false);
-            JPanel activityPanel = new JPanel(new BorderLayout(0, 10));
-            activityPanel.setOpaque(false);
-            JLabel recent = new JLabel("Recent activity");
-            recent.setFont(recent.getFont().deriveFont(Font.BOLD, 17f));
-            activityPanel.add(recent, BorderLayout.NORTH);
-            JScrollPane scroll = new JScrollPane(activity);
-            scroll.setBorder(BorderFactory.createLineBorder(new Color(0xE2, 0xE8, 0xF0)));
-            activityPanel.add(scroll, BorderLayout.CENTER);
-            add(upper, BorderLayout.NORTH);
-            add(activityPanel, BorderLayout.CENTER);
+            JTable upcoming = new JTable(examModel);
+            styleDashboardTable(activity);
+            styleDashboardTable(upcoming);
+            activity.putClientProperty("JTable.emptyText", "No recent activity yet");
+            upcoming.putClientProperty("JTable.emptyText", "No upcoming examinations scheduled");
+            JPanel dataPanels = new JPanel(new GridLayout(1, 2, 16, 0));
+            dataPanels.setOpaque(false);
+            dataPanels.add(sectionCard("Recent activity", activity));
+            dataPanels.add(sectionCard("Upcoming examinations", upcoming));
+            body.add(dataPanels);
+            body.add(Box.createVerticalStrut(18));
+
+            JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+            actions.setOpaque(false);
+            actions.add(quickAction("Add student", "students"));
+            actions.add(quickAction("Mark attendance", "attendance"));
+            actions.add(quickAction("Schedule exam", "exams"));
+            actions.add(quickAction("Record payment", "payments"));
+            JPanel actionCard = sectionCard("Quick actions", actions);
+            body.add(actionCard);
+            JScrollPane dashboardScroll = new JScrollPane(body);
+            dashboardScroll.setBorder(BorderFactory.createEmptyBorder());
+            dashboardScroll.setOpaque(false);
+            dashboardScroll.getViewport().setOpaque(false);
+            dashboardScroll.getVerticalScrollBar().setUnitIncrement(18);
+            add(dashboardScroll, BorderLayout.CENTER);
         }
 
-        private JPanel chart(String title, JProgressBar progress) {
+        private JPanel sectionCard(String title, Component component) {
+            JPanel panel = new JPanel(new BorderLayout(0, 10));
+            panel.setBackground(UIManager.getColor("Panel.background"));
+            panel.putClientProperty("EduNexus.surface", true);
+            panel.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(UIManager.getColor("Component.borderColor")),
+                    BorderFactory.createEmptyBorder(14, 16, 14, 16)));
+            JLabel heading = new JLabel(title);
+            heading.setFont(heading.getFont().deriveFont(Font.BOLD, 15f));
+            panel.add(heading, BorderLayout.NORTH);
+            if (component instanceof JTable table) {
+                table.setFillsViewportHeight(true);
+                table.getTableHeader().setReorderingAllowed(false);
+                JScrollPane scroll = new JScrollPane(table);
+                scroll.setPreferredSize(new Dimension(380, 190));
+                scroll.setBorder(BorderFactory.createEmptyBorder());
+                panel.add(scroll, BorderLayout.CENTER);
+            } else {
+                panel.add(component, BorderLayout.CENTER);
+            }
+            return panel;
+        }
+
+        private void styleDashboardTable(JTable table) {
+            table.setRowHeight(34);
+            table.setShowGrid(false);
+            table.setIntercellSpacing(new Dimension(0, 1));
+            table.setFillsViewportHeight(true);
+            table.getTableHeader().setReorderingAllowed(false);
+        }
+
+        private JButton quickAction(String label, String key) {
+            JButton action = new JButton(label);
+            action.addActionListener(event -> {
+                showPage(key);
+                EntityPanel panel = entities.get(key);
+                if (panel != null) {
+                    panel.createRecord();
+                }
+            });
+            return action;
+        }
+
+        private JPanel chart(String title, JProgressBar progress, boolean showMonth) {
             JPanel panel = new JPanel(new BorderLayout(0, 8));
             panel.setOpaque(false);
             JLabel label = new JLabel(title);
             label.setFont(label.getFont().deriveFont(Font.BOLD, 14f));
-            panel.add(label, BorderLayout.NORTH);
+            JPanel heading = new JPanel(new BorderLayout());
+            heading.setOpaque(false);
+            heading.add(label, BorderLayout.WEST);
+            if (showMonth) {
+                heading.add(monthSelector, BorderLayout.EAST);
+            }
+            panel.add(heading, BorderLayout.NORTH);
             panel.add(progress, BorderLayout.CENTER);
             return panel;
         }
@@ -521,11 +675,13 @@ public final class DashboardFrame extends javax.swing.JFrame {
         private void configureChart(JProgressBar chart) {
             chart.setStringPainted(true);
             chart.setPreferredSize(new Dimension(200, 26));
+            chart.setToolTipText("Calculated from saved attendance and fee records");
         }
 
         private JPanel metric(String label, JLabel value, String caption) {
             JPanel card = new JPanel(new BorderLayout(0, 7));
-            card.setBackground(Color.WHITE);
+            card.setBackground(UIManager.getColor("Panel.background"));
+            card.putClientProperty("EduNexus.surface", true);
             card.setBorder(BorderFactory.createCompoundBorder(
                     BorderFactory.createLineBorder(new Color(0xE2, 0xE8, 0xF0)),
                     BorderFactory.createEmptyBorder(18, 18, 18, 16)));
@@ -543,31 +699,61 @@ public final class DashboardFrame extends javax.swing.JFrame {
 
         private void refresh() {
             try (Connection connection = DBConnection.getConnection()) {
-                students.setText(count(connection, "SELECT COUNT(*) FROM students"));
-                activeStudents.setText(count(connection, "SELECT COUNT(*) FROM students WHERE status = 'ACTIVE'"));
-                courses.setText(count(connection, "SELECT COUNT(*) FROM courses"));
-                teachers.setText(count(connection, "SELECT COUNT(*) FROM teachers"));
+                java.time.YearMonth month = (java.time.YearMonth) monthSelector.getSelectedItem();
+                if (month == null) {
+                    month = java.time.YearMonth.now();
+                }
+                animateMetric(students, Double.parseDouble(count(connection, "SELECT COUNT(*) FROM students")),
+                        "%.0f");
+                animateMetric(activeStudents,
+                        Double.parseDouble(count(connection, "SELECT COUNT(*) FROM students WHERE status = 'ACTIVE'")),
+                        "%.0f");
+                animateMetric(courses, Double.parseDouble(count(connection, "SELECT COUNT(*) FROM courses")), "%.0f");
+                animateMetric(teachers, Double.parseDouble(count(connection, "SELECT COUNT(*) FROM teachers")), "%.0f");
                 double attendance = sum(connection,
                         "SELECT COALESCE(100.0 * SUM(CASE WHEN status = 'PRESENT' THEN 1 ELSE 0 END) "
                                 + "/ NULLIF(SUM(CASE WHEN status IN ('PRESENT', 'ABSENT') THEN 1 ELSE 0 END), 0), 0) "
-                                + "FROM attendance WHERE strftime('%Y-%m', att_date) = strftime('%Y-%m', 'now', 'localtime')");
+                                + "FROM attendance WHERE strftime('%Y-%m', att_date) = ?",
+                        month.toString());
                 double collected = sum(connection, "SELECT COALESCE(SUM(amount), 0) FROM fee_payments");
                 double pending = sum(connection, "SELECT COALESCE(SUM(amount - paid_amount), 0) FROM fees");
-                double billed = collected + pending;
-                double collectedRate = billed == 0 ? 0 : collected * 100.0 / billed;
-                attendanceRate.setText(String.format("%.1f%%", attendance));
-                feesCollected.setText(String.format("Rs. %,.0f", collected));
-                outstanding.setText(String.format("Rs. %,.0f", pending));
-                attendanceChart.setValue((int) Math.round(attendance));
+                double monthlyCollected = sum(connection,
+                        "SELECT COALESCE(SUM(amount), 0) FROM fee_payments "
+                                + "WHERE strftime('%Y-%m', payment_date) = ?", month.toString());
+                double monthlyPending = sum(connection,
+                        "SELECT COALESCE(SUM(amount - paid_amount), 0) FROM fees "
+                                + "WHERE strftime('%Y-%m', due_date) = ?", month.toString());
+                double monthlyTotal = monthlyCollected + monthlyPending;
+                double collectedRate = monthlyTotal == 0 ? 0 : monthlyCollected * 100.0 / monthlyTotal;
+                animateMetric(attendanceRate, attendance, "%.1f%%");
+                animateMetric(feesCollected, collected, "Rs. %,.0f");
+                animateMetric(outstanding, pending, "Rs. %,.0f");
+                attendanceChart.setToolTipText("Attendance for " + month
+                        + ", based on recorded present and absent entries");
                 attendanceChart.setString(String.format("%.1f%%", attendance));
-                feeCollectionChart.setValue((int) Math.round(collectedRate));
-                feeCollectionChart.setString(String.format("%.1f%%", collectedRate));
+                animateChart(attendanceChart, (int) Math.round(attendance), true);
+                animateChart(feeCollectionChart, (int) Math.round(collectedRate), false);
+                feeCollectionChart.setToolTipText(String.format("Rs. %,.0f collected in %s",
+                        monthlyCollected, month));
+                feeCollectionChart.setString(String.format("Rs. %,.0f | %.1f%%",
+                        monthlyCollected, collectedRate));
                 activityModel.setRowCount(0);
                 try (PreparedStatement statement = connection.prepareStatement(
                         "SELECT message, created_at FROM activity_log ORDER BY id DESC LIMIT 10");
                      ResultSet result = statement.executeQuery()) {
                     while (result.next()) {
                         activityModel.addRow(new Object[] {result.getString(1), result.getTimestamp(2)});
+                    }
+                }
+                examModel.setRowCount(0);
+                try (PreparedStatement statement = connection.prepareStatement(
+                        "SELECT e.name, c.name, e.exam_date FROM examinations e "
+                                + "JOIN courses c ON c.id = e.course_id "
+                                + "WHERE date(e.exam_date) >= date('now', 'localtime') "
+                                + "ORDER BY date(e.exam_date), e.name LIMIT 6");
+                     ResultSet result = statement.executeQuery()) {
+                    while (result.next()) {
+                        examModel.addRow(new Object[] {result.getString(1), result.getString(2), result.getString(3)});
                     }
                 }
             } catch (SQLException e) {
@@ -590,6 +776,62 @@ public final class DashboardFrame extends javax.swing.JFrame {
                 result.next();
                 return result.getDouble(1);
             }
+        }
+
+        private double sum(Connection connection, String sql, String value) throws SQLException {
+            try (PreparedStatement statement = connection.prepareStatement(sql)) {
+                statement.setString(1, value);
+                try (ResultSet result = statement.executeQuery()) {
+                    result.next();
+                    return result.getDouble(1);
+                }
+            }
+        }
+
+        private void animateChart(JProgressBar chart, int target, boolean attendance) {
+            Timer running = attendance ? attendanceAnimation : feesAnimation;
+            if (running != null) {
+                running.stop();
+            }
+            Timer animation = new Timer(12, null);
+            animation.addActionListener(event -> {
+                int current = chart.getValue();
+                if (current == target) {
+                    animation.stop();
+                } else {
+                    chart.setValue(current + Integer.signum(target - current));
+                }
+            });
+            if (attendance) {
+                attendanceAnimation = animation;
+            } else {
+                feesAnimation = animation;
+            }
+            animation.start();
+        }
+
+        private void animateMetric(JLabel label, double target, String format) {
+            Timer running = metricAnimations.remove(label);
+            if (running != null) {
+                running.stop();
+            }
+            double start = metricValues.getOrDefault(label, 0.0);
+            int[] frame = {0};
+            Timer animation = new Timer(15, null);
+            animation.addActionListener(event -> {
+                frame[0]++;
+                double value = start + (target - start) * frame[0] / 16.0;
+                metricValues.put(label, value);
+                label.setText(String.format(format, value));
+                if (frame[0] >= 16) {
+                    metricValues.put(label, target);
+                    label.setText(String.format(format, target));
+                    animation.stop();
+                    metricAnimations.remove(label);
+                }
+            });
+            metricAnimations.put(label, animation);
+            animation.start();
         }
     }
 }

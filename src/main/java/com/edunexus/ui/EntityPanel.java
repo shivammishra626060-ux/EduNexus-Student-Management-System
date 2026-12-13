@@ -34,6 +34,7 @@ import javax.swing.JTable;
 import javax.swing.JTextField;
 import javax.swing.RowFilter;
 import javax.swing.SwingConstants;
+import javax.swing.UIManager;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.table.DefaultTableModel;
@@ -42,6 +43,7 @@ import javax.swing.table.TableRowSorter;
 public final class EntityPanel extends JPanel {
     private final Page page;
     private final Runnable onChanged;
+    private final Access access;
     private final DefaultTableModel model = new DefaultTableModel();
     private final JTable table = new JTable(model);
     private final TableRowSorter<DefaultTableModel> sorter = new TableRowSorter<>(model);
@@ -51,7 +53,8 @@ public final class EntityPanel extends JPanel {
         super(new BorderLayout(0, 14));
         this.page = page;
         this.onChanged = onChanged;
-        setBorder(BorderFactory.createEmptyBorder(24, 28, 24, 28));
+        this.access = page.access;
+        setBorder(BorderFactory.createEmptyBorder(26, 30, 26, 30));
         buildHeader();
         buildTable();
         refresh();
@@ -66,6 +69,7 @@ public final class EntityPanel extends JPanel {
             for (int i = 1; i <= columns; i++) {
                 names[i - 1] = results.getMetaData().getColumnLabel(i);
             }
+
             List<Object[]> rows = new ArrayList<>();
             while (results.next()) {
                 Object[] row = new Object[columns];
@@ -81,13 +85,21 @@ public final class EntityPanel extends JPanel {
         }
     }
 
+    public void createRecord() {
+        if (!access.create()) {
+            showError("Your role cannot create records in this section.");
+            return;
+        }
+        editRecord(null);
+    }
+
     private void buildHeader() {
         JPanel header = new JPanel(new BorderLayout(12, 12));
         header.setOpaque(false);
         JPanel titleBlock = new JPanel(new BorderLayout(0, 4));
         titleBlock.setOpaque(false);
         JLabel title = new JLabel(page.title);
-        title.setFont(title.getFont().deriveFont(24f));
+        title.setFont(title.getFont().deriveFont(java.awt.Font.BOLD, 25f));
         JLabel subtitle = new JLabel(page.description);
         subtitle.setForeground(new java.awt.Color(0x67, 0x72, 0x85));
         titleBlock.add(title, BorderLayout.NORTH);
@@ -96,6 +108,8 @@ public final class EntityPanel extends JPanel {
         JPanel actions = new JPanel();
         actions.setOpaque(false);
         search.putClientProperty("JTextField.placeholderText", "Search records");
+        search.setToolTipText("Filter this table by any visible value");
+        search.setPreferredSize(new Dimension(230, 38));
         search.getDocument().addDocumentListener(new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent event) { filter(); }
@@ -109,31 +123,45 @@ public final class EntityPanel extends JPanel {
             }
         });
         actions.add(search);
-        actions.add(actionButton("Export CSV", this::exportCsv));
-        actions.add(actionButton("Export PDF", this::exportPdf));
+        if (access.export()) {
+            actions.add(actionButton("Export CSV", this::exportCsv));
+            actions.add(actionButton("Export PDF", this::exportPdf));
+        }
         header.add(titleBlock, BorderLayout.WEST);
         header.add(actions, BorderLayout.EAST);
         add(header, BorderLayout.NORTH);
     }
 
     private void buildTable() {
-        table.setRowHeight(34);
+        table.setRowHeight(40);
         table.setSelectionMode(javax.swing.ListSelectionModel.SINGLE_SELECTION);
         table.setAutoCreateRowSorter(false);
+        table.setRowSorter(sorter);
         table.setFillsViewportHeight(true);
         table.setShowGrid(false);
         table.setIntercellSpacing(new Dimension(0, 1));
+        table.setBackground(UIManager.getColor("Table.background"));
+        table.setSelectionBackground(new java.awt.Color(0xDB, 0xE7, 0xFF));
+        table.setSelectionForeground(new java.awt.Color(0x17, 0x2B, 0x4D));
         table.getTableHeader().setReorderingAllowed(false);
+        table.getTableHeader().setPreferredSize(new Dimension(0, 42));
+        table.getTableHeader().setFont(table.getTableHeader().getFont().deriveFont(java.awt.Font.BOLD));
         JScrollPane scroll = new JScrollPane(table);
-        scroll.setBorder(BorderFactory.createLineBorder(new java.awt.Color(0xE2, 0xE8, 0xF0)));
+        scroll.setBorder(BorderFactory.createLineBorder(UIManager.getColor("Component.borderColor")));
         add(scroll, BorderLayout.CENTER);
 
         JPanel footer = new JPanel();
         footer.setOpaque(false);
-        footer.add(actionButton("Add", () -> editRecord(null)));
-        footer.add(actionButton("Edit selected", this::editSelected));
-        footer.add(actionButton("Delete selected", this::deleteSelected));
-        if ("attendance".equals(page.table)) {
+        if (access.create()) {
+            footer.add(actionButton("Add", () -> editRecord(null)));
+        }
+        if (access.update()) {
+            footer.add(actionButton("Edit selected", this::editSelected));
+        }
+        if (access.delete()) {
+            footer.add(actionButton("Delete selected", this::deleteSelected));
+        }
+        if ("attendance".equals(page.table) && page.monthlyReport) {
             footer.add(actionButton("Monthly report", this::showMonthlyAttendance));
         }
         if ("fee_payments".equals(page.table)) {
@@ -298,6 +326,9 @@ public final class EntityPanel extends JPanel {
     }
 
     private void save(Integer id, List<Object> values) throws SQLException {
+        if (id == null && !access.create() || id != null && !access.update()) {
+            throw new SecurityException("Your role cannot change records in this section.");
+        }
         if ("fee_payments".equals(page.table)) {
             FeePaymentService.save(id,
                     (Integer) values.get(fieldIndex("fee_id")),
@@ -406,6 +437,10 @@ public final class EntityPanel extends JPanel {
     }
 
     private void deleteSelected() {
+        if (!access.delete()) {
+            showError("Your role cannot delete records in this section.");
+            return;
+        }
         int selected = table.getSelectedRow();
         if (selected < 0) {
             showError("Select a record first.");
@@ -455,10 +490,11 @@ public final class EntityPanel extends JPanel {
             headers.add(model.getColumnName(i));
         }
         List<List<String>> rows = new ArrayList<>();
-        for (int row = 0; row < model.getRowCount(); row++) {
+        for (int row = 0; row < table.getRowCount(); row++) {
+            int modelRow = table.convertRowIndexToModel(row);
             List<String> values = new ArrayList<>();
             for (int column = 0; column < model.getColumnCount(); column++) {
-                Object value = model.getValueAt(row, column);
+                Object value = model.getValueAt(modelRow, column);
                 values.add(value == null ? "" : value.toString());
             }
             rows.add(values);
@@ -487,14 +523,46 @@ public final class EntityPanel extends JPanel {
         private final String table;
         private final String query;
         private final List<Field> fields;
+        private final Access access;
+        private final boolean monthlyReport;
 
         public Page(String title, String singular, String description, String table, String query, Field... fields) {
+            this(title, singular, description, table, query, Access.admin(), true, fields);
+        }
+
+        public Page(String title, String singular, String description, String table, String query,
+                    Access access, Field... fields) {
+            this(title, singular, description, table, query, access, false, fields);
+        }
+
+        public Page(String title, String singular, String description, String table, String query,
+                    Access access, boolean monthlyReport, Field... fields) {
             this.title = title;
             this.singular = singular;
             this.description = description;
             this.table = table;
             this.query = query;
+            this.access = java.util.Objects.requireNonNull(access);
+            this.monthlyReport = monthlyReport;
             this.fields = List.of(fields);
+        }
+    }
+
+    public record Access(boolean create, boolean update, boolean delete, boolean export) {
+        public static Access admin() {
+            return new Access(true, true, true, true);
+        }
+
+        public static Access readOnly(boolean export) {
+            return new Access(false, false, false, export);
+        }
+
+        public static Access attendanceEditor() {
+            return new Access(true, true, false, true);
+        }
+
+        public static Access courseEditor() {
+            return new Access(true, true, true, true);
         }
     }
 
@@ -563,7 +631,7 @@ public final class EntityPanel extends JPanel {
 
         private Form(List<Field> fields) {
             this.fields = fields;
-            panel.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+            panel.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
             for (int i = 0; i < fields.size(); i++) {
                 Field field = fields.get(i);
                 GridBagConstraints label = new GridBagConstraints();

@@ -61,26 +61,49 @@ final class AdminProfileDialog {
                     throw new IllegalArgumentException("New password and confirmation do not match.");
                 }
                 try (var connection = DBConnection.getConnection();
-                     PreparedStatement query = connection.prepareStatement(
-                             "SELECT password_hash FROM admins WHERE id = ?")) {
-                    query.setInt(1, admin.id());
-                    try (ResultSet result = query.executeQuery()) {
-                        if (!result.next() || !PasswordUtil.verify(current, result.getString(1))) {
-                            throw new IllegalArgumentException("The current password is incorrect.");
+                     ) {
+                    connection.setAutoCommit(false);
+                    try {
+                        try (PreparedStatement query = connection.prepareStatement(
+                                "SELECT password_hash FROM admins WHERE id = ?")) {
+                            query.setInt(1, admin.id());
+                            try (ResultSet result = query.executeQuery()) {
+                                if (!result.next() || !PasswordUtil.verify(current, result.getString(1))) {
+                                    throw new IllegalArgumentException("The current password is incorrect.");
+                                }
+                            }
                         }
-                    }
-                    String sql = newValue.isEmpty()
-                            ? "UPDATE admins SET full_name = ? WHERE id = ?"
-                            : "UPDATE admins SET full_name = ?, password_hash = ? WHERE id = ?";
-                    try (PreparedStatement update = connection.prepareStatement(sql)) {
-                        update.setString(1, fullName);
-                        if (newValue.isEmpty()) {
+                        String passwordHash = newValue.isEmpty() ? null : PasswordUtil.hash(newValue);
+                        String sql = newValue.isEmpty()
+                                ? "UPDATE admins SET full_name = ? WHERE id = ?"
+                                : "UPDATE admins SET full_name = ?, password_hash = ? WHERE id = ?";
+                        try (PreparedStatement update = connection.prepareStatement(sql)) {
+                            update.setString(1, fullName);
+                            if (newValue.isEmpty()) {
+                                update.setInt(2, admin.id());
+                            } else {
+                                update.setString(2, passwordHash);
+                                update.setInt(3, admin.id());
+                            }
+                            if (update.executeUpdate() != 1) {
+                                throw new java.sql.SQLException("The admin profile no longer exists.");
+                            }
+                        }
+                        try (PreparedStatement update = connection.prepareStatement(
+                                "UPDATE user_accounts SET password_hash = COALESCE(?, password_hash) "
+                                        + "WHERE admin_id = ?")) {
+                            update.setString(1, passwordHash);
                             update.setInt(2, admin.id());
-                        } else {
-                            update.setString(2, PasswordUtil.hash(newValue));
-                            update.setInt(3, admin.id());
+                            if (update.executeUpdate() != 1) {
+                                throw new java.sql.SQLException("The admin login account is missing.");
+                            }
                         }
-                        update.executeUpdate();
+                        connection.commit();
+                    } catch (java.sql.SQLException | RuntimeException e) {
+                        connection.rollback();
+                        throw e;
+                    } finally {
+                        connection.setAutoCommit(true);
                     }
                 }
                 DatabaseInitializer.logActivity("Admin profile updated");

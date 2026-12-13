@@ -1,15 +1,11 @@
 package com.edunexus.ui;
 
-import com.edunexus.config.DBConnection;
-import com.edunexus.model.Admin;
-import com.edunexus.util.PasswordUtil;
+import com.edunexus.config.UserAccountService;
+import com.edunexus.model.AppUser;
 import java.awt.BorderLayout;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.sql.SQLException;
 import javax.swing.JButton;
 import javax.swing.JDialog;
@@ -23,7 +19,7 @@ import javax.swing.SwingConstants;
 public final class LoginDialog {
     private LoginDialog() { }
 
-    public static Admin show(java.awt.Frame owner) {
+    public static AppUser show(java.awt.Frame owner) {
         JDialog dialog = new JDialog(owner, "Sign in to EduNexus", true);
         dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
         JPanel content = new JPanel(new BorderLayout(12, 14));
@@ -45,12 +41,12 @@ public final class LoginDialog {
         JButton signIn = new JButton("Sign in");
         signIn.addActionListener(event -> {
             try {
-                Admin admin = authenticate(username.getText().trim(), new String(password.getPassword()));
-                if (admin == null) {
+                AppUser user = authenticate(username.getText().trim(), new String(password.getPassword()));
+                if (user == null) {
                     JOptionPane.showMessageDialog(dialog, "Username or password is incorrect.",
                             "Sign in failed", JOptionPane.ERROR_MESSAGE);
                 } else {
-                    dialog.getRootPane().putClientProperty("authenticatedAdmin", admin);
+                    dialog.getRootPane().putClientProperty("authenticatedUser", user);
                     dialog.dispose();
                 }
             } catch (SQLException | RuntimeException e) {
@@ -72,8 +68,8 @@ public final class LoginDialog {
         dialog.setResizable(false);
         dialog.setLocationRelativeTo(owner);
         dialog.setVisible(true);
-        Object result = dialog.getRootPane().getClientProperty("authenticatedAdmin");
-        return result instanceof Admin ? (Admin) result : null;
+        Object result = dialog.getRootPane().getClientProperty("authenticatedUser");
+        return result instanceof AppUser ? (AppUser) result : null;
     }
 
     private static void addField(JPanel panel, String label, JTextField input, int row) {
@@ -92,19 +88,7 @@ public final class LoginDialog {
         panel.add(input, inputConstraints);
     }
 
-    private static Admin authenticate(String username, String password) throws SQLException {
-        if (username.isEmpty() || password.isEmpty()) return null;
-        try (Connection connection = DBConnection.getConnection();
-             PreparedStatement statement = connection.prepareStatement(
-                     "SELECT id, username, password_hash, full_name, role FROM admins WHERE username = ?")) {
-            statement.setString(1, username);
-            try (ResultSet result = statement.executeQuery()) {
-                if (!result.next() || !PasswordUtil.verify(password, result.getString("password_hash"))) {
-                    return null;
-                }
-                return new Admin(result.getInt("id"), result.getString("username"),
-                        result.getString("full_name"), result.getString("role"));
-            }
-        }
+    static AppUser authenticate(String username, String password) throws SQLException {
+        return UserAccountService.authenticate(username, password);
     }
 }

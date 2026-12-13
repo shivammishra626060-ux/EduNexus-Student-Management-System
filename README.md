@@ -4,8 +4,12 @@ EduNexus is an offline-capable Java desktop application for common campus admini
 
 ## Features
 
-- Admin sign-in with PBKDF2-hashed passwords and profile/password management
-- Dashboard metrics for students, courses, teachers, attendance, fees, and recent activity
+- Role-based sign-in for administrators, teachers, and students with PBKDF2-hashed passwords
+- Separate administrator, assigned-course teacher, and student-owned information dashboards
+- Admin-provisioned teacher/student accounts, temporary passwords, forced first-login password changes,
+  account activation, and password resets
+- Database-backed dashboard metrics, month-selectable attendance and fee collection, upcoming examinations, and quick actions
+- Collapsible icon navigation, role-specific dark mode, and shared modern styling across management tables
 - Student records with add, edit, delete, and search
 - Teacher and course management
 - Daily attendance with present, absent, and leave statuses, duplicate prevention, and monthly reports
@@ -25,20 +29,20 @@ The screenshots use the included synthetic demo data. Do not add screenshots con
 
 ## Technology
 
-- Java 25 language/API target
+- Java 17 language/API target (builds with Java 17 or newer)
 - Java Swing with FlatLaf
 - SQLite with JDBC
 - Maven
 - OpenPDF for PDF receipts
 - JUnit 5 integration tests
 
-The project targets Java 25 (`maven.compiler.release=25`). Build and run it with JDK 25 or newer. Maven 3.9+ is recommended.
+The project targets Java 17 (`maven.compiler.release=17`) and runs with JDK 17 or newer. Maven 3.9+ is recommended.
 
 ## Requirements
 
-- JDK 25 or newer
-- Maven 3.9 or newer (or use the included `run.bat` after Maven is installed)
-- Windows: use `run.bat` from the project directory
+- JDK 17 or newer
+- Maven 3.9 or newer (on `PATH` or installed under `%USERPROFILE%\.maven`)
+- Windows: use `build.bat` to build and run tests, or `run.bat` to build, test and launch
 
 Dependencies are downloaded during the first Maven build. Afterward, the packaged application uses local files and does not require network access or a database server.
 
@@ -51,13 +55,19 @@ mvn clean package
 java -jar target/edunexus-1.0.0.jar
 ```
 
-Or on Windows:
+On Windows, build and run the test suite:
+
+```bat
+build.bat
+```
+
+To build, test, and launch the app:
 
 ```bat
 run.bat
 ```
 
-`run.bat` builds the runnable JAR and starts the application. The local database is created at `data/edunexus.db` on first launch and persists across restarts. The `data/` directory is excluded from Git.
+`run.bat` builds the runnable JAR (including tests) and starts the application. Both scripts check for Java 17+ and locate Maven on `PATH` or in the standard user Maven install directory. The local database is created at `data/edunexus.db` on first launch and persists across restarts. The `data/` directory is excluded from Git.
 
 ## Demo login
 
@@ -65,6 +75,17 @@ run.bat
 - **Password:** `Admin@123`
 
 Change the demo password in the Admin Profile screen before storing real information. This account is intended only for local demonstrations.
+
+## Roles and account provisioning
+
+- **Admin:** full management access, including creating teacher/student logins from existing profiles.
+- **Teacher:** reads assigned courses and student rosters; can manage attendance, examinations, and results
+  for assigned courses. Teachers cannot manage accounts, fees, or delete examinations/results.
+- **Student:** read-only access to their own profile, course, attendance, results, fee balances, and payment
+  history.
+- New teacher/student accounts receive an admin-set temporary password and must change it at first sign-in.
+  Admins can disable accounts, reset a temporary password, or remove login access without deleting the linked
+  teacher/student record.
 
 ## Existing H2 data
 
@@ -85,6 +106,7 @@ src/main/resources/
   db.properties.example      Optional local database configuration
 src/test/java/               Database integration tests
 docs/screenshots/            Login and dashboard screenshots
+build.bat                    Windows build and test helper
 run.bat                      Windows build-and-run helper
 ```
 
@@ -96,7 +118,7 @@ Run the integration tests and build the runnable JAR:
 mvn clean test package
 ```
 
-The current integration suite covers SQLite CRUD/constraints, attendance calculations, fee payments, backup/restore, password hashing, and CSV/PDF output. Passing these tests does not constitute end-to-end testing of every Swing workflow.
+The test suite covers SQLite CRUD/constraints, attendance calculations, fee payments, backup/restore, password hashing and login, grades, table search/sorting, and CSV/PDF output. Passing these tests does not constitute end-to-end testing of every Swing workflow.
 
 ## Data and privacy
 

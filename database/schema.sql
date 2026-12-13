@@ -9,6 +9,27 @@ CREATE TABLE IF NOT EXISTS admins (
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS user_accounts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('ADMIN', 'TEACHER', 'STUDENT')),
+  admin_id INTEGER UNIQUE,
+  teacher_id INTEGER UNIQUE,
+  student_id INTEGER UNIQUE,
+  active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+  must_change_password INTEGER NOT NULL DEFAULT 1 CHECK (must_change_password IN (0, 1)),
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CHECK (
+    (role = 'ADMIN' AND admin_id IS NOT NULL AND teacher_id IS NULL AND student_id IS NULL) OR
+    (role = 'TEACHER' AND admin_id IS NULL AND teacher_id IS NOT NULL AND student_id IS NULL) OR
+    (role = 'STUDENT' AND admin_id IS NULL AND teacher_id IS NULL AND student_id IS NOT NULL)
+  ),
+  FOREIGN KEY (admin_id) REFERENCES admins(id) ON DELETE CASCADE,
+  FOREIGN KEY (teacher_id) REFERENCES teachers(id) ON DELETE CASCADE,
+  FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS teachers (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   full_name TEXT NOT NULL,
@@ -27,6 +48,20 @@ CREATE TABLE IF NOT EXISTS courses (
   teacher_id INTEGER,
   FOREIGN KEY (teacher_id) REFERENCES teachers(id) ON DELETE SET NULL
 );
+
+CREATE TRIGGER IF NOT EXISTS validate_course_duration_insert
+BEFORE INSERT ON courses
+WHEN NEW.duration_years <= 0
+BEGIN
+  SELECT RAISE(ABORT, 'Course duration must be greater than zero');
+END;
+
+CREATE TRIGGER IF NOT EXISTS validate_course_duration_update
+BEFORE UPDATE OF duration_years ON courses
+WHEN NEW.duration_years <= 0
+BEGIN
+  SELECT RAISE(ABORT, 'Course duration must be greater than zero');
+END;
 
 CREATE TABLE IF NOT EXISTS students (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
